@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>Trust-Attend Prototype</title>
+    <script src="https://justadudewhohacks.github.io/face-api.js/dist/face-api.min.js"></script>
+    <style>
+        body { font-family: sans-serif; text-align: center; background-color: #f4f7f9; padding: 20px; }
+        .container { max-width: 600px; margin: 0 auto; background: white; padding: 20px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        #video-wrapper { position: relative; width: 100%; height: 400px; margin-top: 20px; background: #000; border-radius: 10px; overflow: hidden; }
+        video { width: 100%; height: 100%; object-fit: cover; }
+        #status { font-size: 1.1rem; font-weight: bold; margin-top: 20px; color: #333; }
+        .error { color: #dc3545 !important; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>Trust-Attend: 본인 인증</h2>
+    <div id="video-wrapper">
+        <video id="video" autoplay muted playsinline></video>
+    </div>
+    <div id="status">도구를 불러오는 중...</div>
+</div>
+
+<script>
+const video = document.getElementById('video');
+const status = document.getElementById('status');
+
+async function setup() {
+    // face-api가 로드되었는지 확인
+    if (typeof faceapi === 'undefined') {
+        status.innerText = "오류: 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요.";
+        status.classList.add('error');
+        return;
+    }
+
+    try {
+        const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
+        
+        status.innerText = "AI 모델 로딩 중...";
+        await Promise.all([
+            faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+            faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+            faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+        ]);
+
+        status.innerText = "학생증 사진 확인 중...";
+        const img = await faceapi.fetchImage('student_id.jpg'); // 파일명이 정확해야 합니다!
+        const detection = await faceapi.detectSingleFace(img, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
+        
+        if (!detection) throw new Error("사진에서 얼굴을 찾을 수 없습니다.");
+        
+        const faceMatcher = new faceapi.FaceMatcher(detection);
+        status.innerText = "카메라를 켜는 중...";
+        
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        video.srcObject = stream;
+        status.innerText = "인증 대기 중: 눈을 깜빡여 주세요.";
+        
+        // 인식 루프 시작
+        video.addEventListener('play', () => {
+            setInterval(async () => {
+                const liveDet = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
+                if (liveDet) {
+                    const match = faceMatcher.findBestMatch(liveDet.descriptor);
+                    if (match.distance < 0.5) {
+                        status.innerText = "✅ 인증 성공: 고현진 학생 확인";
+                        status.style.color = "green";
+                    } else {
+                        status.innerText = "⚠️ 경고: 사용자 불일치";
+                        status.style.color = "red";
+                    }
+                }
+            }, 500);
+        });
+
+    } catch (err) {
+        status.innerText = "오류: " + err.message;
+        status.classList.add('error');
+    }
+}
+
+// 페이지 로드 완료 후 실행
+window.onload = setup;
+</script>
+</body>
+</html>
