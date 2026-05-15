@@ -3,86 +3,109 @@
 <head>
     <meta charset="UTF-8">
     <title>Trust-Attend Prototype</title>
-    <script src="https://justadudewhohacks.github.io/face-api.js/dist/face-api.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
     <style>
-        body { font-family: sans-serif; text-align: center; background-color: #f4f7f9; padding: 20px; }
-        .container { max-width: 600px; margin: 0 auto; background: white; padding: 20px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
-        #video-wrapper { position: relative; width: 100%; height: 400px; margin-top: 20px; background: #000; border-radius: 10px; overflow: hidden; }
+        body { font-family: 'Pretendard', sans-serif; text-align: center; background-color: #f4f7f9; padding: 20px; margin: 0; }
+        .container { max-width: 600px; margin: 0 auto; background: white; padding: 30px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
+        #video-wrapper { position: relative; width: 100%; aspect-ratio: 4/3; margin-top: 20px; background: #000; border-radius: 12px; overflow: hidden; }
         video { width: 100%; height: 100%; object-fit: cover; }
-        #status { font-size: 1.1rem; font-weight: bold; margin-top: 20px; color: #333; }
+        #status { font-size: 1.2rem; font-weight: 700; margin-top: 25px; color: #333; }
+        #blink-log { font-size: 1rem; color: #666; margin-top: 10px; background: #eee; padding: 5px 15px; display: inline-block; border-radius: 20px; }
+        .success { color: #28a745 !important; }
         .error { color: #dc3545 !important; }
     </style>
 </head>
 <body>
 
 <div class="container">
-    <h2>Trust-Attend: 본인 인증</h2>
+    <h2 style="margin-top:0;">Trust-Attend: 본인 인증 </h2>
+    <p style="color:#888; font-size:0.9rem;">학생증 사진과 대조하여 실제 본인 여부를 확인합니다.</p>
+    
     <div id="video-wrapper">
         <video id="video" autoplay muted playsinline></video>
     </div>
-    <div id="status">도구를 불러오는 중...</div>
+
+    <div id="status">시스템 로딩 중...</div>
+    <div id="blink-log">눈 깜빡임 감지: 0/2회</div>
 </div>
 
 <script>
 const video = document.getElementById('video');
 const status = document.getElementById('status');
+const blinkLog = document.getElementById('blink-log');
 
-async function setup() {
-    // face-api가 로드되었는지 확인
-    if (typeof faceapi === 'undefined') {
-        status.innerText = "오류: 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요.";
-        status.classList.add('error');
-        return;
-    }
+let blinkCount = 0;
+let wasClosed = false;
+let faceMatcher = null;
 
+async function init() {
     try {
+        // 1. 모델 데이터 로드
         const MODEL_URL = 'https://justadudewhohacks.github.io/face-api.js/models';
-        
-        status.innerText = "AI 모델 로딩 중...";
+        status.innerText = "AI 모델 데이터 로드 중...";
         await Promise.all([
             faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
             faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
             faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
         ]);
 
-        status.innerText = "학생증 사진 확인 중...";
-        const img = await faceapi.fetchImage('student_id.jpg'); // 파일명이 정확해야 합니다!
-        const detection = await faceapi.detectSingleFace(img, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
+        // 2. 기준 학생증 사진 로드 (파일명: student_id.jpg)
+        status.innerText = "학생증 데이터 대조 중...";
+        const referenceImage = await faceapi.fetchImage('student_id.jpg');
+        const refDetection = await faceapi.detectSingleFace(referenceImage, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
         
-        if (!detection) throw new Error("사진에서 얼굴을 찾을 수 없습니다.");
-        
-        const faceMatcher = new faceapi.FaceMatcher(detection);
-        status.innerText = "카메라를 켜는 중...";
-        
+        if (!refDetection) throw new Error("학생증 사진에서 얼굴을 인식하지 못했습니다.");
+        faceMatcher = new faceapi.FaceMatcher(refDetection);
+
+        // 3. 카메라 시작
+        status.innerText = "카메라 켜는 중...";
         const stream = await navigator.mediaDevices.getUserMedia({ video: true });
         video.srcObject = stream;
-        status.innerText = "인증 대기 중: 눈을 깜빡여 주세요.";
         
-        // 인식 루프 시작
-        video.addEventListener('play', () => {
-            setInterval(async () => {
-                const liveDet = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
-                if (liveDet) {
-                    const match = faceMatcher.findBestMatch(liveDet.descriptor);
-                    if (match.distance < 0.5) {
-                        status.innerText = "✅ 인증 성공: 고현진 학생 확인";
-                        status.style.color = "green";
-                    } else {
-                        status.innerText = "⚠️ 경고: 사용자 불일치";
-                        status.style.color = "red";
-                    }
-                }
-            }, 500);
-        });
-
+        status.innerText = "인증 시작: 눈을 2번 깜빡여 주세요.";
+        startDetection();
     } catch (err) {
         status.innerText = "오류: " + err.message;
         status.classList.add('error');
     }
 }
 
-// 페이지 로드 완료 후 실행
-window.onload = setup;
+function startDetection() {
+    setInterval(async () => {
+        const detections = await faceapi.detectSingleFace(video, new faceapi.TinyFaceDetectorOptions())
+            .withFaceLandmarks()
+            .withFaceDescriptor();
+
+        if (detections && faceMatcher) {
+            // A. 얼굴 일치 확인
+            const match = faceMatcher.findBestMatch(detections.descriptor);
+            
+            // B. 눈 깜빡임 감지 (EAR 수치 활용)
+            const landmarks = detections.landmarks.getLeftEye();
+            const distance = Math.abs(landmarks[1].y - landmarks[5].y);
+
+            if (distance < 3.5) { // 눈 감음
+                wasClosed = true;
+            } else if (distance > 4.5 && wasClosed) { // 다시 뜸
+                blinkCount++;
+                wasClosed = false;
+                blinkLog.innerText = `눈 깜빡임 감지: ${blinkCount}/2회`;
+            }
+
+            // C. 최종 조건 확인 
+            if (match.distance < 0.5 && blinkCount >= 2) {
+                status.innerText = "✅ 인증 성공: 출석이 완료되었습니다!";
+                status.className = "success";
+            } else if (match.distance >= 0.5) {
+                status.innerText = "⚠️ 경고: 사용자 불일치 (대리 출석 의심) ";
+                status.className = "error";
+            }
+        }
+    }, 200);
+}
+
+// 모든 리소스 로드 후 실행
+window.onload = init;
 </script>
 </body>
 </html>
